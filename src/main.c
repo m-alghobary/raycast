@@ -12,7 +12,7 @@ Vector3 rayDirections[W_WIDTH * W_HEIGHT];
 Camera3D camera = {
     .position = (Vector3){0.0f, 0.0f, 3.0f},
     .fovy = 45.0f,
-    .target = (Vector3){0.0f, 0.0f, 0.0f},
+    .target = (Vector3){0.0f, 0.0f, -1.0f},
     .up = (Vector3){0.0f, 1.0f, 0.0f},
 };
 
@@ -29,11 +29,6 @@ Sphere sphere = {
     .color = {1.0, 0.0, 1.0, 1.0},
     .radius = 0.5f
 };
-
-unsigned char ToColor(float value)
-{
-    return (unsigned char)((value + 1.0f) * 127.5f);
-}
 
 Vector4 TraceRay(Ray ray) {
     // Calculate the vector from the ray origin to the sphere center
@@ -64,7 +59,7 @@ Vector4 TraceRay(Ray ray) {
     return (Vector4){sphere.color.x * light, sphere.color.y * light, sphere.color.z * light, 1.0f};
 }
 
-Vector2 ToNDC(int x, int y) {
+Vector2 ScreenToNDC(int x, int y) {
     Vector2 result = {
         .x = (2.0f * (x + 0.5f) / (W_WIDTH) - 1.0f),
         .y = 1.0f - (2.0f * (y + 0.5f) / (W_HEIGHT))
@@ -84,14 +79,14 @@ uint32_t Vector4ToRGBA(Vector4 vec) {
 }
 
 Matrix view = {0};
-Matrix viewInvers = {0};
+Matrix viewInverse = {0};
 
 Matrix projection = {0};
-Matrix projectionInvers = {0};
+Matrix projectionInverse = {0};
 
 void update_view() {
-    view = MatrixLookAt(camera.position, camera.target, camera.up);
-    viewInvers = MatrixInvert(view);
+    view = MatrixLookAt(camera.position, Vector3Add(camera.position, camera.target), camera.up);
+    viewInverse = MatrixInvert(view);
 }
 
 void update_projection() {
@@ -100,7 +95,7 @@ void update_projection() {
     float aspect = (float)W_WIDTH / W_HEIGHT;
 
     projection = MatrixPerspective(camera.fovy*DEG2RAD, aspect, near, far);
-    projectionInvers = MatrixInvert(projection);
+    projectionInverse = MatrixInvert(projection);
 }
 
 Vector4 Vector4Transform(Vector4 v, Matrix m)
@@ -119,12 +114,12 @@ void update_ray_directions() {
     for (int y = 0; y < W_HEIGHT; y++) {
       for (int x = 0; x < W_WIDTH; x++) {
           // 1. Convert pixel coordinates to Normalized Device Coordinates [-1, 1]
-          Vector2 ndc = ToNDC(x, y);
+          Vector2 ndc = ScreenToNDC(x, y);
 
           // 2. Un-project: Transform NDC point to View Space
           // We use z=1 to represent a point on the far clip plane
           Vector4 clipPos = {ndc.x, ndc.y, 1.0f, 1.0f};
-          Vector4 viewPos = Vector4Transform(clipPos, projectionInvers);
+          Vector4 viewPos = Vector4Transform(clipPos, projectionInverse);
 
           // 3. Perspective Divide: Convert from homogeneous coordinates to a 3D view-space direction
           Vector3 viewDir = Vector3Normalize(Vector3Scale((Vector3){viewPos.x, viewPos.y, viewPos.z}, 1.0f/viewPos.w));
@@ -132,7 +127,7 @@ void update_ray_directions() {
           // 4. Transform Direction: Convert the view-space direction to World Space
           // We set w=0 to ignore the camera's position (translation) and only apply rotation
           Vector4 viewDir4 = {viewDir.x, viewDir.y, viewDir.z, 0.0f};
-          Vector4 worldDir4 = Vector4Transform(viewDir4, viewInvers);
+          Vector4 worldDir4 = Vector4Transform(viewDir4, viewInverse);
 
           // Store the final world-space ray direction for this pixel
           rayDirections[x + y * W_WIDTH] = (Vector3){worldDir4.x, worldDir4.y, worldDir4.z};
@@ -140,90 +135,125 @@ void update_ray_directions() {
     }
 }
 
-void update_camera(float dt, Camera3D* camera) {
-    Vector3 forward = Vector3Normalize(Vector3Subtract(camera->target, camera->position));
+bool mouseActive = false;
+
+bool update_camera(float dt, Camera3D* camera) {
+    float speed = 1.0f * dt;
+    float rotationSpeed = 0.1f;
+    bool cameraMoved = false;
+
+    Vector3 forward = camera->target;
     Vector3 right = Vector3Normalize(Vector3CrossProduct(forward, camera->up));
 
-    float speed = 1.0f * dt;
-    bool moved = false;
-    Vector3 moveStep = {0};
+    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+        if (!mouseActive) DisableCursor();
+        mouseActive = true;
+    } else {
+        if (mouseActive) EnableCursor();
+        mouseActive = false;
+    }
 
+    Vector2 mouseDelta = GetMouseDelta();
+    
     if (IsKeyDown(KEY_W)) {
-        moveStep = Vector3Add(moveStep, Vector3Scale(forward, speed));
-        moved = true;
+        camera->position = Vector3Add(camera->position, Vector3Scale(forward, speed));
+        cameraMoved = true;
     }
 
     if (IsKeyDown(KEY_S)) {
-        moveStep = Vector3Add(moveStep, Vector3Scale(forward, -speed));
-        moved = true;
+        camera->position = Vector3Add(camera->position, Vector3Scale(forward, -speed));
+        cameraMoved = true;
     }
 
     if (IsKeyDown(KEY_D)) {
-        moveStep = Vector3Add(moveStep, Vector3Scale(right, speed));
-        moved = true;
+        camera->position = Vector3Add(camera->position, Vector3Scale(right, speed));
+        cameraMoved = true;
     }
 
     if (IsKeyDown(KEY_A)) {
-        moveStep = Vector3Add(moveStep, Vector3Scale(right, -speed));
-        moved = true;
+        camera->position = Vector3Add(camera->position, Vector3Scale(right, -speed));
+        cameraMoved = true;
     }
 
-    if (moved) {
-        // Apply movement to both position and target to keep the camera look direction the same
-        camera->position = Vector3Add(camera->position, moveStep);
-        camera->target = Vector3Add(camera->target, moveStep);
+    if (mouseActive) {
+        if (mouseDelta.x != 0 || mouseDelta.y != 0) {
+            float pitch = mouseDelta.y * rotationSpeed;
+            float yaw = mouseDelta.x * rotationSpeed;
 
+            Quaternion yawRotation = QuaternionFromAxisAngle(camera->up, yaw * DEG2RAD);
+            Quaternion pitchRotation = QuaternionFromAxisAngle(right, pitch * DEG2RAD);
+            Quaternion rotation = QuaternionMultiply(yawRotation, pitchRotation);
+            rotation = QuaternionNormalize(rotation);
+            
+            camera->target = Vector3Normalize(Vector3RotateByQuaternion(forward, rotation));
+            cameraMoved = true;
+        }
+    }
+
+    if (cameraMoved) {
         update_view();
         update_ray_directions();
     }
+
+    return cameraMoved;
 }
 
-int main() {
-  InitWindow(W_WIDTH, W_HEIGHT, "Raycasting");
-  SetTargetFPS(60);
-
-  Image image = GenImageColor(W_WIDTH, W_HEIGHT, BLACK);
-  Texture2D screenTexture = LoadTextureFromImage(image);
-  UnloadImage(image);
-  SetTextureFilter(screenTexture, TEXTURE_FILTER_POINT);
-
-  // Init camera system.
-  update_view();
-  update_projection();
-  update_ray_directions();
-
-  lightPos = Vector3Negate(Vector3Normalize(lightPos));
-  
-  while (!WindowShouldClose()) {
-    float dt = GetFrameTime();
-
-    update_camera(dt, &camera);
-
+void update_frame_buffer(Texture2D screenTexture) {
     Ray ray = {0};
     ray.position = camera.position;
 
     // update frame buffer.
     for (int y = 0; y < W_HEIGHT; y++) {
-      for (int x = 0; x < W_WIDTH; x++) {
-          int idx = y * W_WIDTH + x;
-          ray.direction = rayDirections[idx];
-          Vector4 pixel = TraceRay(ray);
-          frameBuffer[idx] = Vector4ToRGBA(pixel);
-      }
+        for (int x = 0; x < W_WIDTH; x++) {
+            int idx = y * W_WIDTH + x;
+            ray.direction = rayDirections[idx];
+            Vector4 pixel = TraceRay(ray);
+            frameBuffer[idx] = Vector4ToRGBA(pixel);
+        }
     }
 
     UpdateTexture(screenTexture, frameBuffer);
+}
 
-    BeginDrawing();
-    ClearBackground(BLACK);
+int main() {
+    InitWindow(W_WIDTH, W_HEIGHT, "Raycasting");
+    SetTargetFPS(60);
 
-    // draw frame buffer.
-    DrawTexture(screenTexture, 0, 0, WHITE);
+    // Create a texture to hold the frame buffer.
+    Image image = GenImageColor(W_WIDTH, W_HEIGHT, BLACK);
+    Texture2D screenTexture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    SetTextureFilter(screenTexture, TEXTURE_FILTER_POINT);
 
-    DrawFPS(10, 10);
-    EndDrawing();
-  }
+    // Init camera system.
+    update_view();
+    update_projection();
+    update_ray_directions();
 
-  CloseWindow();
-  return 0;
+    lightPos = Vector3Negate(Vector3Normalize(lightPos));
+
+    // Initial render.
+    update_frame_buffer(screenTexture);
+
+    while (!WindowShouldClose()) {
+        float dt = GetFrameTime();
+
+        bool cameraMoved = update_camera(dt, &camera);
+        if (cameraMoved) {
+            // Re-render the frame buffer if the camera moved.
+            update_frame_buffer(screenTexture);
+        }
+
+        BeginDrawing();
+        ClearBackground(BLACK);
+
+        // draw frame buffer.
+        DrawTexture(screenTexture, 0, 0, WHITE);
+
+        DrawFPS(10, 10);
+        EndDrawing();
+    }
+
+    CloseWindow();
+    return 0;
 }
