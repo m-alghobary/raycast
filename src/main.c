@@ -3,8 +3,8 @@
 #include <raylib.h>
 #include <raymath.h>
 
-#define W_WIDTH 1200
-#define W_HEIGHT 720
+#define W_WIDTH 800
+#define W_HEIGHT 600
 
 typedef struct HitInfo {
     Vector3 position;
@@ -15,13 +15,23 @@ typedef struct HitInfo {
 
 typedef struct Sphere {
     Vector3 position;
-    Vector4 color;
     float radius;
+
+    int materialIndex;
 } Sphere;
+
+typedef struct SimpleMaterial {
+    Vector4 color;
+    float roughness;
+    float metallic;
+} SimpleMaterial;
 
 typedef struct Scene {
     Sphere* spheres;
     int sphereCount;
+
+    SimpleMaterial* materials;
+    int materialCount;
 } Scene;
 
 uint32_t frameBuffer[W_WIDTH * W_HEIGHT];
@@ -31,28 +41,44 @@ Vector3 lightPos = {-1.0f, -1.0f, -1.0f};
 Vector3 lightDir = {0};
 
 Camera3D camera = {
-    .position = (Vector3){0.0f, 0.0f, 3.0f},
+    .position = (Vector3){0.0f, 1.5f, 7.0f},
     .fovy = 45.0f,
     .target = (Vector3){0.0f, 0.0f, -1.0f},
     .up = (Vector3){0.0f, 1.0f, 0.0f},
 };
 
-Sphere spheres[] = {
+SimpleMaterial materials[] = {
     {
-        .position = {0.0f, 0.0f, 0.0f},
         .color = {1.0, 0.0, 1.0, 1.0},
-        .radius = 0.5f
+        .roughness = 0.0f,
+        .metallic = 0.0f
     },
     {
-        .position = {1.0f, 0.0f, -4.0f},
         .color = {0.2, 0.2, 1.0, 1.0},
-        .radius = 1.5f
+        .roughness = 0.1f,
+        .metallic = 0.0f
+    }
+};
+
+Sphere spheres[] = {
+    {
+        .position = {0.0f, 0.5f, 0.0f},
+        .radius = 1.0f,
+        .materialIndex = 0
+    },
+    {
+        .position = {0.0f, -101.0f, 0.0f},
+        .radius = 100.0f,
+        .materialIndex = 1
     }
 };
 
 Scene scene = {
     .spheres = spheres,
-    .sphereCount = 2
+    .sphereCount = 2,
+
+    .materials = materials,
+    .materialCount = 2
 };
 
 HitInfo closest_hit(Ray ray, float hitDistance, int objectIndex) {
@@ -133,8 +159,7 @@ Vector4 trace_pixel_color(int x, int y) {
     for (int i = 0; i < bounces; i++) {
         HitInfo hitInfo = trace_ray(ray);
         if (hitInfo.objectIndex == -1) {
-            // Darken the color for each bounce to simulate energy loss.
-            Vector4 skyColor = {0.0f, 0.0f, 0.0f, 1.0f};
+            Vector4 skyColor = {0.6f, 0.7f, 0.9f, 1.0f};
             skyColor = Vector4Scale(skyColor, multiplier);
             color = Vector4Add(color, skyColor);
             break;
@@ -144,7 +169,9 @@ Vector4 trace_pixel_color(int x, int y) {
         float light = fmaxf(Vector3DotProduct(hitInfo.normal, lightDir), 0.1f);
 
         Sphere closestSphere = scene.spheres[hitInfo.objectIndex];
-        Vector4 sphereColor = Vector4Scale(closestSphere.color, light);
+        SimpleMaterial material = scene.materials[closestSphere.materialIndex];
+
+        Vector4 sphereColor = Vector4Scale(material.color, light);
         sphereColor = Vector4Scale(sphereColor, multiplier);
         sphereColor.w = 1.0f;
         color = Vector4Add(color, sphereColor);
@@ -153,7 +180,10 @@ Vector4 trace_pixel_color(int x, int y) {
 
         // Prepare ray for next bounce
         ray.position = Vector3Add(hitInfo.position, Vector3Scale(hitInfo.normal, 0.001f)); // Offset to prevent self-intersection
-        ray.direction = Vector3Reflect(ray.direction, hitInfo.normal);
+        float roughnessFactor = GetRandomValue(0, 100) / 100.0f;
+        Vector3 normal = Vector3Scale(Vector3One(), material.roughness * roughnessFactor);
+        normal = Vector3Add(hitInfo.normal, normal);
+        ray.direction = Vector3Reflect(ray.direction, normal);
     }
 
     return color;
@@ -239,7 +269,7 @@ bool mouseActive = false;
 
 bool update_camera(float dt, Camera3D* camera) {
     float speed = 1.0f * dt;
-    float rotationSpeed = 0.1f;
+    float rotationSpeed = 0.2f;
     bool cameraMoved = false;
 
     Vector3 forward = camera->target;
@@ -280,8 +310,8 @@ bool update_camera(float dt, Camera3D* camera) {
             float pitch = mouseDelta.y * rotationSpeed;
             float yaw = mouseDelta.x * rotationSpeed;
 
-            Quaternion yawRotation = QuaternionFromAxisAngle(camera->up, yaw * DEG2RAD);
-            Quaternion pitchRotation = QuaternionFromAxisAngle(right, pitch * DEG2RAD);
+            Quaternion yawRotation = QuaternionFromAxisAngle(camera->up, -yaw * DEG2RAD);
+            Quaternion pitchRotation = QuaternionFromAxisAngle(right, -pitch * DEG2RAD);
             Quaternion rotation = QuaternionMultiply(yawRotation, pitchRotation);
             rotation = QuaternionNormalize(rotation);
             
@@ -345,7 +375,7 @@ int main() {
 
         // draw frame buffer.
         DrawTexture(screenTexture, 0, 0, WHITE);
-
+        
         DrawFPS(10, 10);
         EndDrawing();
     }
