@@ -1,3 +1,10 @@
+CC = gcc
+CFLAGS = -g -IC:/raylib/src
+LDFLAGS = -LC:/raylib/src -lraylib -lopengl32 -lgdi32 -lwinmm
+
+SRC = ./src/main.c
+OUT = main
+
 default:
-	gcc ./src/main.c -g -o main -IC:/raylib/src -LC:/raylib/src -lraylib -lopengl32 -lgdi32 -lwinmm
-	./main
+	$(CC) $(SRC) -o $(OUT) $(CFLAGS) $(LDFLAGS)
+	./$(OUT)

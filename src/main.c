@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdlib.h>
 #include <math.h>
 #include <raylib.h>
 #include <raymath.h>
@@ -6,8 +7,21 @@
 #define W_WIDTH 1200
 #define W_HEIGHT 720
 
+typedef struct Sphere {
+    Vector3 position;
+    Vector4 color;
+    float radius;
+} Sphere;
+
+typedef struct Scene {
+    Sphere* spheres;
+    int sphereCount;
+} Scene;
+
 uint32_t frameBuffer[W_WIDTH * W_HEIGHT];
 Vector3 rayDirections[W_WIDTH * W_HEIGHT];
+
+Vector3 lightPos = {-1.0f, -1.0f, -1.0f};
 
 Camera3D camera = {
     .position = (Vector3){0.0f, 0.0f, 3.0f},
@@ -16,47 +30,76 @@ Camera3D camera = {
     .up = (Vector3){0.0f, 1.0f, 0.0f},
 };
 
-typedef struct {
-    Vector3 position;
-    Vector4 color;
-    float radius;
-} Sphere;
+Sphere spheres[] = {
+    {
+        .position = {0.0f, 0.0f, 0.0f},
+        .color = {1.0, 0.0, 1.0, 1.0},
+        .radius = 0.5f
+    },
+    {
+        .position = {1.0f, 0.0f, -4.0f},
+        .color = {0.2, 0.2, 1.0, 1.0},
+        .radius = 1.5f
+    }
+};
 
-Vector3 lightPos = {-1.0f, -1.0f, -1.0f};
-
-Sphere sphere = {
-    .position = {0.0f, 0.0f, 0.0f},
-    .color = {1.0, 0.0, 1.0, 1.0},
-    .radius = 0.5f
+Scene scene = {
+    .spheres = spheres,
+    .sphereCount = 2
 };
 
 Vector4 TraceRay(Ray ray) {
-    // Calculate the vector from the ray origin to the sphere center
-    Vector3 oc = Vector3Subtract(ray.position, sphere.position);
+    if (scene.sphereCount == 0)
+        return (Vector4) {0, 0, 0, 1};
 
-    // Standard quadratic formula for ray-sphere intersection:
-    // a = d . d
-    // b = 2 * (oc . d)
-    // c = (oc . oc) - r^2
-    float a = Vector3DotProduct(ray.direction, ray.direction);
-    float b = 2.0f * Vector3DotProduct(oc, ray.direction);
-    float c = Vector3DotProduct(oc, oc) - sphere.radius * sphere.radius;
+    Sphere* closestSphere = NULL;
+    float closestHit = INFINITY;
 
-    // Discriminant: d = b^2 - 4ac
-    float d = b * b - 4.0f * a * c;
-    if (d < 0)
-        return (Vector4) {0, 0, 0, 1}; // No hit (background)
+    for (int i = 0; i < scene.sphereCount; i++) {
+        Sphere sphere = scene.spheres[i];
 
-    // Ignore hits behind the camera
-    float hit = (-b - sqrtf(d)) / (2.0f * a);
-    if (hit < 0) return (Vector4){0, 0, 0, 1};
+        // Calculate the vector from the ray origin to the sphere center
+        Vector3 oc = Vector3Subtract(ray.position, sphere.position);
 
-    Vector3 hitPos = Vector3Add(ray.position, Vector3Scale(ray.direction, hit));
-    Vector3 hitNormal = Vector3Normalize(Vector3Subtract(hitPos, sphere.position));
+        // Standard quadratic formula for ray-sphere intersection:
+        // a = d . d
+        // b = 2 * (oc . d)
+        // c = (oc . oc) - r^2
+        float a = Vector3DotProduct(ray.direction, ray.direction);
+        float b = 2.0f * Vector3DotProduct(oc, ray.direction);
+        float c = Vector3DotProduct(oc, oc) - sphere.radius * sphere.radius;
+
+        // Discriminant: d = b^2 - 4ac
+        float d = b * b - 4.0f * a * c;
+        if (d < 0) continue;
+
+        // Ignore hits behind the camera
+        float hit = (-b - sqrtf(d)) / (2.0f * a);
+        if (hit < 0) continue;
+
+        if (hit < closestHit) {
+            closestHit = hit;
+            closestSphere = &scene.spheres[i];
+        }
+    }
+
+    // If no sphere was hit, return background color (black)
+    if (!closestSphere)
+        return (Vector4) {0, 0, 0, 1};
+
+    Vector3 hitPos = Vector3Add(ray.position, Vector3Scale(ray.direction, closestHit));
+    Vector3 hitNormal = Vector3Normalize(Vector3Subtract(hitPos, closestSphere->position));
 
     // Diffuse lighting + small ambient factor (0.1f) to see the dark side
     float light = fmaxf(Vector3DotProduct(hitNormal, lightPos), 0.1f);
-    return (Vector4){sphere.color.x * light, sphere.color.y * light, sphere.color.z * light, 1.0f};
+    Vector4 color = closestSphere->color;
+
+    return (Vector4) {
+        color.x * light,
+        color.y * light,
+        color.z * light,
+        color.w
+    };
 }
 
 Vector2 ScreenToNDC(int x, int y) {
