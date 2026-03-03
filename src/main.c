@@ -1,11 +1,17 @@
 #include <stdint.h>
-#include <stdlib.h>
 #include <math.h>
 #include <raylib.h>
 #include <raymath.h>
 
 #define W_WIDTH 1200
 #define W_HEIGHT 720
+
+typedef struct HitInfo {
+    Vector3 position;
+    Vector3 normal;
+    float distance;
+    int objectIndex;
+} HitInfo;
 
 typedef struct Sphere {
     Vector3 position;
@@ -22,6 +28,7 @@ uint32_t frameBuffer[W_WIDTH * W_HEIGHT];
 Vector3 rayDirections[W_WIDTH * W_HEIGHT];
 
 Vector3 lightPos = {-1.0f, -1.0f, -1.0f};
+Vector3 lightDir = {0};
 
 Camera3D camera = {
     .position = (Vector3){0.0f, 0.0f, 3.0f},
@@ -48,11 +55,35 @@ Scene scene = {
     .sphereCount = 2
 };
 
-Vector4 TraceRay(Ray ray) {
-    if (scene.sphereCount == 0)
-        return (Vector4) {0, 0, 0, 1};
+HitInfo closest_hit(Ray ray, float hitDistance, int objectIndex) {
+    HitInfo info = {0};
+    info.objectIndex = objectIndex;
+    info.distance = hitDistance;
 
-    Sphere* closestSphere = NULL;
+    Sphere sphere = scene.spheres[objectIndex];
+
+    // Calculate hit position and normal in the sphere's local space.
+    Vector3 origin = Vector3Subtract(ray.position, sphere.position);
+    info.position = Vector3Add(origin, Vector3Scale(ray.direction, hitDistance));
+    info.normal = Vector3Normalize(info.position);
+
+    // Transform hit position back to world space by adding the sphere's position.
+    info.position = Vector3Add(info.position, sphere.position);
+
+    return info;
+}
+
+HitInfo ray_miss(Ray ray) {
+    HitInfo info = {0};
+
+    info.objectIndex = -1;
+    info.distance = -1;
+    
+    return info;
+}
+
+HitInfo trace_ray(Ray ray) {
+    int closestSphere = -1;
     float closestHit = INFINITY;
 
     for (int i = 0; i < scene.sphereCount; i++) {
@@ -75,31 +106,57 @@ Vector4 TraceRay(Ray ray) {
 
         // Ignore hits behind the camera
         float hit = (-b - sqrtf(d)) / (2.0f * a);
-        if (hit < 0) continue;
-
-        if (hit < closestHit) {
+        if (hit > 0.0f && hit < closestHit) {
             closestHit = hit;
-            closestSphere = &scene.spheres[i];
+            closestSphere = i;
         }
     }
 
     // If no sphere was hit, return background color (black)
-    if (!closestSphere)
-        return (Vector4) {0, 0, 0, 1};
+    if (closestSphere == -1)
+        return ray_miss(ray);
 
-    Vector3 hitPos = Vector3Add(ray.position, Vector3Scale(ray.direction, closestHit));
-    Vector3 hitNormal = Vector3Normalize(Vector3Subtract(hitPos, closestSphere->position));
+    return closest_hit(ray, closestHit, closestSphere);
+}
 
-    // Diffuse lighting + small ambient factor (0.1f) to see the dark side
-    float light = fmaxf(Vector3DotProduct(hitNormal, lightPos), 0.1f);
-    Vector4 color = closestSphere->color;
+Vector4 trace_pixel_color(int x, int y) {
+    int idx = y * W_WIDTH + x;
+    
+    Ray ray = {0};
+    ray.position = camera.position;
+    ray.direction = rayDirections[idx];
 
-    return (Vector4) {
-        color.x * light,
-        color.y * light,
-        color.z * light,
-        color.w
-    };
+    Vector4 color = {0};
+    float multiplier = 1.0f;
+    int bounces = 2;
+
+    for (int i = 0; i < bounces; i++) {
+        HitInfo hitInfo = trace_ray(ray);
+        if (hitInfo.objectIndex == -1) {
+            // Darken the color for each bounce to simulate energy loss.
+            Vector4 skyColor = {0.0f, 0.0f, 0.0f, 1.0f};
+            skyColor = Vector4Scale(skyColor, multiplier);
+            color = Vector4Add(color, skyColor);
+            break;
+        }
+
+        // Diffuse lighting + small ambient factor (0.1f) to see the dark side
+        float light = fmaxf(Vector3DotProduct(hitInfo.normal, lightDir), 0.1f);
+
+        Sphere closestSphere = scene.spheres[hitInfo.objectIndex];
+        Vector4 sphereColor = Vector4Scale(closestSphere.color, light);
+        sphereColor = Vector4Scale(sphereColor, multiplier);
+        sphereColor.w = 1.0f;
+        color = Vector4Add(color, sphereColor);
+
+        multiplier *= 0.5f; // Reduce contribution for subsequent bounces.
+
+        // Prepare ray for next bounce
+        ray.position = Vector3Add(hitInfo.position, Vector3Scale(hitInfo.normal, 0.001f)); // Offset to prevent self-intersection
+        ray.direction = Vector3Reflect(ray.direction, hitInfo.normal);
+    }
+
+    return color;
 }
 
 Vector2 ScreenToNDC(int x, int y) {
@@ -242,15 +299,11 @@ bool update_camera(float dt, Camera3D* camera) {
 }
 
 void update_frame_buffer(Texture2D screenTexture) {
-    Ray ray = {0};
-    ray.position = camera.position;
-
     // update frame buffer.
     for (int y = 0; y < W_HEIGHT; y++) {
         for (int x = 0; x < W_WIDTH; x++) {
             int idx = y * W_WIDTH + x;
-            ray.direction = rayDirections[idx];
-            Vector4 pixel = TraceRay(ray);
+            Vector4 pixel = trace_pixel_color(x, y);
             frameBuffer[idx] = Vector4ToRGBA(pixel);
         }
     }
@@ -273,7 +326,7 @@ int main() {
     update_projection();
     update_ray_directions();
 
-    lightPos = Vector3Negate(Vector3Normalize(lightPos));
+    lightDir = Vector3Negate(Vector3Normalize(lightPos));
 
     // Initial render.
     update_frame_buffer(screenTexture);
