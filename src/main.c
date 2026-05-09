@@ -41,7 +41,7 @@ Vector3 lightPos = {-1.0f, -1.0f, -1.0f};
 Vector3 lightDir = {0};
 
 Camera3D camera = {
-    .position = (Vector3){0.0f, 1.5f, 7.0f},
+    .position = (Vector3){0.0f, 0.5f, 7.0f},
     .fovy = 45.0f,
     .target = (Vector3){0.0f, 0.0f, -1.0f},
     .up = (Vector3){0.0f, 1.0f, 0.0f},
